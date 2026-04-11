@@ -1,5 +1,6 @@
 use clap::Parser;
 use colored::*;
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,21 +24,119 @@ struct Args {
     /// Show detailed output
     #[arg(long)]
     verbose: bool,
+
+    /// Path to a custom config file
+    #[arg(long)]
+    config: Option<String>,
 }
 
-fn get_category(extension: &str) -> &'static str {
-    match extension.to_lowercase().as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "svg" => "Images",
-        "pdf" | "doc" | "docx" | "txt" | "md" | "csv" | "xlsx" => "Documents",
-        "mp3" | "wav" | "flac" | "ogg" | "aac" => "Audio",
-        "mp4" | "mov" | "avi" | "mkv" | "webm" => "Video",
-        "rs" | "py" | "js" | "ts" | "html" | "css" | "c" | "cpp" | "h" => "Code",
-        "zip" | "tar" | "gz" | "rar" | "7z" => "Archives",
-        _ => "Other",
+#[derive(Deserialize, Debug)]
+struct Config {
+    categories: HashMap<String, Vec<String>>,
+}
+
+impl Config {
+    fn load(path: &Path) -> Option<Self> {
+        let contents = fs::read_to_string(path).ok()?;
+        toml::from_str(&contents).ok()
+    }
+
+    fn default_config() -> Self {
+        let mut categories = HashMap::new();
+        categories.insert(
+            "Images".to_string(),
+            vec!["jpg", "jpeg", "png", "gif", "bmp", "webp", "svg"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        categories.insert(
+            "Documents".to_string(),
+            vec!["pdf", "doc", "docx", "txt", "md", "csv", "xlsx"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        categories.insert(
+            "Audio".to_string(),
+            vec!["mp3", "wav", "flac", "ogg", "aac"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        categories.insert(
+            "Video".to_string(),
+            vec!["mp4", "mov", "avi", "mkv", "webm"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        categories.insert(
+            "Code".to_string(),
+            vec!["rs", "py", "js", "ts", "html", "css", "c", "cpp", "h"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        categories.insert(
+            "Archives".to_string(),
+            vec!["zip", "tar", "gz", "rar", "7z"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        Config { categories }
+    }
+
+    fn get_category(&self, extension: &str) -> &str {
+        let ext = extension.to_lowercase();
+        for (category, extensions) in &self.categories {
+            if extensions.iter().any(|e| e == &ext) {
+                return category;
+            }
+        }
+        "Other"
     }
 }
 
-fn organize(args: &Args) -> std::io::Result<()> {
+fn resolve_config(args: &Args) -> Config {
+    // 1. --config flag
+    if let Some(ref path) = args.config {
+        let p = Path::new(path);
+        if let Some(cfg) = Config::load(p) {
+            println!("{}", format!("Using config: {}", p.display()).dimmed());
+            return cfg;
+        } else {
+            eprintln!(
+                "{}",
+                format!(
+                    "Warning: could not load config at '{}', using defaults.",
+                    path
+                )
+                .yellow()
+            );
+        }
+    }
+
+    // 2. ~/.config/file_organizer/config.toml
+    if let Some(config_dir) = dirs::config_dir() {
+        let default_path = config_dir.join("file_organizer").join("config.toml");
+        if default_path.exists() {
+            if let Some(cfg) = Config::load(&default_path) {
+                println!(
+                    "{}",
+                    format!("Using config: {}", default_path.display()).dimmed()
+                );
+                return cfg;
+            }
+        }
+    }
+
+    // 3. Hardcoded defaults
+    Config::default_config()
+}
+
+fn organize(args: &Args, config: &Config) -> std::io::Result<()> {
     let target = Path::new(&args.target_dir);
 
     if !target.exists() || !target.is_dir() {
@@ -73,8 +172,7 @@ fn organize(args: &Args) -> std::io::Result<()> {
         }
 
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-
-        let category = get_category(ext);
+        let category = config.get_category(ext);
 
         let dest_dir = target.join(category);
         let dest_path = dest_dir.join(path.file_name().unwrap());
@@ -158,7 +256,8 @@ fn resolve_conflict(path: &PathBuf) -> PathBuf {
 
 fn main() {
     let args = Args::parse();
-    if let Err(e) = organize(&args) {
+    let config = resolve_config(&args);
+    if let Err(e) = organize(&args, &config) {
         eprintln!("{} {}", "Fatal error:".red().bold(), e);
         std::process::exit(1);
     }

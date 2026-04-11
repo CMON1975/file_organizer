@@ -49,6 +49,25 @@ file_organizer /path/to/folder --recursive
 | Archives  | zip, tar, gz, rar, 7z                |
 | Other     | anything unrecognized                |
 
+## Configuration
+
+A custom config file can be placed at `~/.config/file_organizer/config.toml` to define your own categories and extensions:
+
+```toml
+[categories]
+Images = ["jpg", "jpeg", "png"]
+Documents = ["pdf", "txt", "md"]
+Ebooks = ["epub", "mobi", "azw3"]
+```
+
+Or specify a config file directly:
+
+```bash
+file_organizer /path/to/folder --config /path/to/config.toml
+```
+
+If no config is found, built-in defaults are used.
+
 ## License
 
 MIT
