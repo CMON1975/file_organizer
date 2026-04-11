@@ -8,6 +8,7 @@ A CLI tool written in Rust that organizes files into categorized subdirectories 
 - `--dry-run` mode to preview changes without moving files
 - `--recursive` flag to scan subdirectories
 - `--verbose` flag for detailed output
+- `--undo` flag to reverse last operation
 - Conflict resolution — duplicate filenames are renamed automatically
 - Colored terminal output
 
@@ -35,7 +36,12 @@ file_organizer /path/to/folder --verbose
 
 # Recursive scan
 file_organizer /path/to/folder --recursive
+
+# Undo last organize operation
+file_organizer --undo
 ```
+
+The last operation is logged to `~/.local/share/file_organizer/history.log`. Only the most recent run can be undone.
 
 ## Categories
 

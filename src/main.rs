@@ -1,6 +1,7 @@
+use chrono::Utc;
 use clap::Parser;
 use colored::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use walkdir::WalkDir;
 #[command(author, version, about, long_about = None)]
 struct Args {
     /// Target directory to organize
-    target_dir: String,
+    target_dir: Option<String>,
 
     /// Preview changes without moving files
     #[arg(long)]
@@ -28,7 +29,13 @@ struct Args {
     /// Path to a custom config file
     #[arg(long)]
     config: Option<String>,
+
+    /// Undo the last organize operation
+    #[arg(long)]
+    undo: bool,
 }
+
+// --- Config ---
 
 #[derive(Deserialize, Debug)]
 struct Config {
@@ -136,8 +143,132 @@ fn resolve_config(args: &Args) -> Config {
     Config::default_config()
 }
 
+// --- Log ---
+
+#[derive(Serialize, Deserialize, Debug)]
+struct LogEntry {
+    from: String,
+    to: String,
+    timestamp: String,
+}
+
+fn log_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("file_organizer")
+        .join("history.log")
+}
+
+fn write_log(entries: &[LogEntry]) -> std::io::Result<()> {
+    let path = log_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut lines = String::new();
+    for entry in entries {
+        lines.push_str(&serde_json::to_string(entry).unwrap());
+        lines.push('\n');
+    }
+    fs::write(&path, lines)
+}
+
+fn read_log() -> std::io::Result<Vec<LogEntry>> {
+    let path = log_path();
+    if !path.exists() {
+        return Ok(vec![]);
+    }
+    let contents = fs::read_to_string(&path)?;
+    let entries = contents
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    Ok(entries)
+}
+
+fn undo(args: &Args) -> std::io::Result<()> {
+    let entries = read_log()?;
+
+    if entries.is_empty() {
+        println!("{}", "No operations to undo.".yellow());
+        return Ok(());
+    }
+
+    let mut errors: Vec<String> = Vec::new();
+    let mut count = 0;
+
+    for entry in entries.iter().rev() {
+        let from = Path::new(&entry.to);
+        let to = Path::new(&entry.from);
+
+        if !from.exists() {
+            errors.push(format!("File no longer exists: {}", from.display()));
+            continue;
+        }
+
+        if args.verbose {
+            println!(
+                "{} {} -> {}",
+                "[UNDO]".magenta(),
+                from.display(),
+                to.display()
+            );
+        }
+
+        if args.dry_run {
+            println!(
+                "{} {} -> {}",
+                "[DRY RUN UNDO]".yellow(),
+                from.display(),
+                to.display()
+            );
+        } else {
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if let Err(e) = fs::rename(from, to) {
+                errors.push(format!("Could not move {}: {}", from.display(), e));
+                continue;
+            }
+        }
+        count += 1;
+    }
+
+    println!("\n{}", "=== Undo Summary ===".bold());
+    println!("  Restored: {} file(s)", count);
+
+    if !errors.is_empty() {
+        println!("\n{}", "=== Errors ===".red().bold());
+        for err in &errors {
+            println!("  {}", err.red());
+        }
+    }
+
+    if !args.dry_run {
+        fs::write(log_path(), "")?;
+        println!("{}", "\nLog cleared.".dimmed());
+    } else {
+        println!("\n{}", "[Dry run complete — no files were moved]".yellow());
+    }
+
+    Ok(())
+}
+
+// --- Organizer ---
+
 fn organize(args: &Args, config: &Config) -> std::io::Result<()> {
-    let target = Path::new(&args.target_dir);
+    let target_str = match &args.target_dir {
+        Some(d) => d,
+        None => {
+            eprintln!(
+                "{}",
+                "Error: target_dir is requred when not using --undo.".red()
+            );
+            std::process::exit(1);
+        }
+    };
+
+    let target = Path::new(target_str);
 
     if !target.exists() || !target.is_dir() {
         eprintln!("{}", "Error: target is not a valid directory.".red());
@@ -146,6 +277,7 @@ fn organize(args: &Args, config: &Config) -> std::io::Result<()> {
 
     let mut stats: HashMap<&str, u32> = HashMap::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut log_entries: Vec<LogEntry> = Vec::new();
 
     let walker: Box<dyn Iterator<Item = walkdir::DirEntry>> = if args.recursive {
         Box::new(
@@ -199,19 +331,38 @@ fn organize(args: &Args, config: &Config) -> std::io::Result<()> {
                 continue;
             }
 
-            if dest_path.exists() {
+            let actual_dest = if dest_path.exists() {
                 let new_dest = resolve_conflict(&dest_path);
                 if let Err(e) = fs::rename(path, &new_dest) {
+                    errors.push(format!("Could not movve {}: {}", path.display(), e));
+                    continue;
+                }
+                new_dest
+            } else {
+                if let Err(e) = fs::rename(path, &dest_path) {
                     errors.push(format!("Could not move {}: {}", path.display(), e));
                     continue;
                 }
-            } else if let Err(e) = fs::rename(path, &dest_path) {
-                errors.push(format!("Could not move {}: {}", path.display(), e));
-                continue;
-            }
+                dest_path.clone()
+            };
+
+            log_entries.push(LogEntry {
+                from: path.to_string_lossy().to_string(),
+                to: actual_dest.to_string_lossy().to_string(),
+                timestamp: Utc::now().to_rfc3339(),
+            });
         }
 
         *stats.entry(category).or_insert(0) += 1;
+    }
+
+    if !args.dry_run && !log_entries.is_empty() {
+        if let Err(e) = write_log(&log_entries) {
+            eprintln!(
+                "{}",
+                format!("Warning: could not write log: {}", e).yellow()
+            );
+        }
     }
 
     println!("\n{}", "=== Summary ===".bold());
@@ -254,8 +405,19 @@ fn resolve_conflict(path: &PathBuf) -> PathBuf {
     }
 }
 
+// --- Main ---
+
 fn main() {
     let args = Args::parse();
+
+    if args.undo {
+        if let Err(e) = undo(&args) {
+            eprintln!("{} {}", "Fatal error:".red().bold(), e);
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let config = resolve_config(&args);
     if let Err(e) = organize(&args, &config) {
         eprintln!("{} {}", "Fatal error:".red().bold(), e);
