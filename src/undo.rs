@@ -72,3 +72,33 @@ pub fn undo(args: &Args) -> std::io::Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Args;
+
+    fn make_args() -> Args {
+        Args {
+            target_dir: None,
+            dry_run: false,
+            recursive: false,
+            verbose: false,
+            config: None,
+            undo: true,
+        }
+    }
+
+    #[test]
+    fn test_undo_empty_log_returns_ok() {
+        // Ensure log is empty by clearing it if it exists
+        let path = crate::log::log_path();
+        if path.exists() {
+            std::fs::write(&path, "").unwrap();
+        }
+
+        let args = make_args();
+        let result = undo(&args);
+        assert!(result.is_ok());
+    }
+}

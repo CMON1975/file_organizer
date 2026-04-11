@@ -9,7 +9,7 @@ use crate::Args;
 
 #[derive(Deserialize, Debug)]
 pub struct Config {
-    categories: HashMap<String, Vec<String>>,
+    pub categories: HashMap<String, Vec<String>>,
 }
 
 impl Config {
@@ -111,4 +111,45 @@ pub fn resolve_config(args: &Args) -> Config {
 
     // 3. Hardcoded defaults
     Config::default_config()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_config_has_expected_categories() {
+        let config = Config::default_config();
+        assert!(config.categories.contains_key("Images"));
+        assert!(config.categories.contains_key("Documents"));
+        assert!(config.categories.contains_key("Audio"));
+        assert!(config.categories.contains_key("Video"));
+        assert!(config.categories.contains_key("Code"));
+        assert!(config.categories.contains_key("Archives"));
+    }
+
+    #[test]
+    fn test_get_category_known_extensions() {
+        let config = Config::default_config();
+        assert_eq!(config.get_category("jpg"), "Images");
+        assert_eq!(config.get_category("pdf"), "Documents");
+        assert_eq!(config.get_category("mp3"), "Audio");
+        assert_eq!(config.get_category("mp4"), "Video");
+        assert_eq!(config.get_category("rs"), "Code");
+        assert_eq!(config.get_category("zip"), "Archives");
+    }
+
+    #[test]
+    fn test_get_category_case_insensitive() {
+        let config = Config::default_config();
+        assert_eq!(config.get_category("JPG"), "Images");
+        assert_eq!(config.get_category("PDF"), "Documents");
+    }
+
+    #[test]
+    fn test_get_category_unknown_extension() {
+        let config = Config::default_config();
+        assert_eq!(config.get_category("xyz"), "Other");
+        assert_eq!(config.get_category(""), "Other");
+    }
 }

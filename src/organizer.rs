@@ -157,3 +157,39 @@ pub fn resolve_conflict(path: &PathBuf) -> PathBuf {
         counter += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_resolve_conflict_single_conflict() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("photo.jpg");
+        // create the conflicting file
+        fs::write(&path, "").unwrap();
+        let result = resolve_conflict(&path);
+        assert_eq!(result, dir.path().join("photo_1.jpg"));
+    }
+
+    #[test]
+    fn test_resolve_conflict_multiple_conflicts() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, "").unwrap();
+        fs::write(dir.path().join("photo_1.jpg"), "").unwrap();
+        fs::write(dir.path().join("photo_2.jpg"), "").unwrap();
+        let result = resolve_conflict(&path);
+        assert_eq!(result, dir.path().join("photo_3.jpg"));
+    }
+
+    #[test]
+    fn test_resolve_conflict_no_extension() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("README");
+        fs::write(&path, "").unwrap();
+        let result = resolve_conflict(&path);
+        assert_eq!(result, dir.path().join("README_1"));
+    }
+}
